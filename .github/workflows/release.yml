@@ -1,0 +1,59 @@
+name: Release
+
+# Publish CONSA-Facturacion.exe to GitHub Releases when a version tag is pushed.
+# Tag format:  consa-vX.Y.Z
+# The tag number MUST match VERSION in _version.py.
+
+on:
+  push:
+    tags:
+      - "consa-v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install pyinstaller
+
+      - name: Resolve version from tag
+        id: meta
+        shell: bash
+        run: |
+          TAG="$GITHUB_REF_NAME"
+          echo "tag_ver=${TAG#consa-v}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify tag matches _version.py
+        shell: bash
+        run: |
+          CODE_VER=$(python -c "import _version; print(_version.VERSION)")
+          echo "tag=${{ steps.meta.outputs.tag_ver }}  code=$CODE_VER"
+          if [ "$CODE_VER" != "${{ steps.meta.outputs.tag_ver }}" ]; then
+            echo "::error::Tag version ${{ steps.meta.outputs.tag_ver }} != _version.py $CODE_VER"
+            exit 1
+          fi
+
+      - name: Build exe
+        run: python -m PyInstaller --noconfirm --clean CONSA-Facturacion.spec
+
+      - name: Create GitHub Release and upload asset
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "dist/CONSA-Facturacion.exe" \
+            --title "CONSA-Facturacion $GITHUB_REF_NAME" \
+            --notes "Automated release for $GITHUB_REF_NAME. See CHANGELOG.md for details."

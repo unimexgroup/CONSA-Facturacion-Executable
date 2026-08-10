@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# PyInstaller
+build/
+dist/
+dist.zip
+*.spec.bak
+
+# Local workspace created by the exe
+entrada/
+salida/
+registros/
+plantilla/
+
+# Sample / client data (do not publish)
+out/
+*.xls
+*.xlsx
+!FormatoDocumentoFacturaCompleto.xlsx
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+~$*
+
+# Scratch
+_inspect*.py
+_probe*.py
+run_formato_factura.py
+FormatoDocumentoFactura.spec
