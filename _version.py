@@ -6,4 +6,4 @@ Bump VERSION, add a CHANGELOG entry, commit, then push a matching tag
 tag number disagrees with this constant.
 """
 
-VERSION = "1.0.0"
+VERSION = "1.0.2"

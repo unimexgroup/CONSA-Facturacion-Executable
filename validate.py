@@ -156,7 +156,7 @@ def generate_tere_outputs():
         fmt = detect_format(src)
         parser = PARSERS[fmt]
         if fmt == "partidas":
-            ship = parser(src, aggregate=True)
+            ship = parser(src, aggregate=False)
         else:
             ship = parser(src)
         factura = next((ln.factura for ln in ship.lines if ln.factura), src.stem)

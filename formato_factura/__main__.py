@@ -49,7 +49,7 @@ def convert_one(
     template: Path,
     output_dir: Path,
     force_format: str | None = None,
-    no_aggregate: bool = False,
+    aggregate: bool = False,
 ) -> Path:
     if not src.exists():
         raise FileNotFoundError(f"No se encontro el archivo de entrada: {src}")
@@ -65,7 +65,7 @@ def convert_one(
 
     parser = PARSERS[fmt]
     if fmt == "partidas":
-        shipment = parser(src, aggregate=not no_aggregate)
+        shipment = parser(src, aggregate=aggregate)
     else:
         shipment = parser(src)
 
@@ -100,7 +100,7 @@ def _maybe_self_update(problem_count: int, log: TeeLogger | None = None) -> bool
 
 def run_folder_workflow(
     force_format: str | None = None,
-    no_aggregate: bool = False,
+    aggregate: bool = False,
 ) -> int:
     paths, first_run = ensure_workspace()
     log = TeeLogger(new_log_path(paths["registros"]))
@@ -164,7 +164,7 @@ def run_folder_workflow(
                     paths["template_file"],
                     paths["salida"],
                     force_format=force_format,
-                    no_aggregate=no_aggregate,
+                    aggregate=aggregate,
                 )
                 line = f"OK  {src.name} -> {out.name}"
                 log.write(line)
@@ -243,9 +243,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Forzar formato de origen",
     )
     p.add_argument(
-        "--no-aggregate",
+        "--aggregate",
         action="store_true",
-        help="En partidas: no agregar filas duplicadas",
+        help="En partidas: agregar filas duplicadas del mismo numero de parte",
     )
     p.add_argument(
         "--version",
@@ -270,7 +270,7 @@ def run_cli(args: argparse.Namespace) -> int:
             Path(template),
             Path(args.output).parent,
             force_format=args.format,
-            no_aggregate=args.no_aggregate,
+            aggregate=args.aggregate,
         )
         target = Path(args.output)
         if out.resolve() != target.resolve():
@@ -291,7 +291,7 @@ def run_cli(args: argparse.Namespace) -> int:
                 Path(template),
                 Path(output_dir),
                 force_format=args.format,
-                no_aggregate=args.no_aggregate,
+                aggregate=args.aggregate,
             )
             print(f"OK {src} -> {out}")
             results.append(out)
@@ -312,7 +312,7 @@ def main(argv: list[str] | None = None) -> int:
             return run_cli(args)
         return run_folder_workflow(
             force_format=args.format,
-            no_aggregate=args.no_aggregate,
+            aggregate=args.aggregate,
         )
     except SystemExit as e:
         code = int(e.code) if isinstance(e.code, int) else 1

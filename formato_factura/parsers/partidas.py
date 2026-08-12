@@ -10,20 +10,61 @@ import xlrd
 from ..models import LineItem, Shipment
 from ..utils import clean_str, format_fecha, normalize_country, normalize_fraccion, parse_number
 
+# Full PARTIDAS exports include these; thin "Sheet1" summaries do not.
+_REQUIRED_HEADER_MARKERS = ("Factura", "Fracción", "Fraccion", "Cant. UM", "No. Parte")
 
-def parse_partidas(path: Union[str, Path], aggregate: bool = True) -> Shipment:
+
+def _header_score(sh, max_rows: int = 5) -> tuple[int, int | None]:
+    """Return (score, header_row) for how well a sheet looks like a full PARTIDAS table."""
+    best = (0, None)
+    for r in range(min(max_rows, sh.nrows)):
+        vals = [str(sh.cell_value(r, c)).strip() for c in range(sh.ncols)]
+        joined = " | ".join(vals)
+        if "Partida" not in joined and "No. Parte" not in joined:
+            continue
+        score = 0
+        for marker in _REQUIRED_HEADER_MARKERS:
+            if any(marker.lower() == v.lower() for v in vals):
+                score += 2
+            elif any(marker.lower() in v.lower() for v in vals):
+                score += 1
+        # Prefer wider sheets (full export ~40 cols vs summary ~5)
+        score += min(sh.ncols // 5, 8)
+        if "factura" in joined.lower():
+            score += 3
+        if score > best[0]:
+            best = (score, r)
+    return best
+
+
+def _pick_partidas_sheet(wb: xlrd.Book):
+    """
+    Prefer the full PARTIDAS sheet over thin summary sheets.
+
+    Some client exports (e.g. KOCU) put a 5-column summary on Sheet1 and the
+    real Consecutivo/Factura/Fracción table on a second sheet named
+    'Partidas Fac …'. Older single-sheet files still work.
+    """
+    scored: list[tuple[int, int, object, int | None]] = []
+    for i, name in enumerate(wb.sheet_names()):
+        sh = wb.sheet_by_index(i)
+        score, header_row = _header_score(sh)
+        # Slight boost if the sheet name itself says Partidas
+        if "partida" in name.lower():
+            score += 5
+        scored.append((score, i, sh, header_row))
+
+    scored.sort(key=lambda t: t[0], reverse=True)
+    best_score, _idx, sh, header_row = scored[0]
+    if best_score <= 0 or header_row is None:
+        raise ValueError("Could not find PARTIDAS header in any sheet")
+    return sh, header_row
+
+
+def parse_partidas(path: Union[str, Path], aggregate: bool = False) -> Shipment:
     path = Path(path)
     wb = xlrd.open_workbook(str(path))
-    sh = wb.sheet_by_index(0)
-
-    header_row = None
-    for r in range(min(5, sh.nrows)):
-        vals = [str(sh.cell_value(r, c)) for c in range(min(10, sh.ncols))]
-        if any("Partida" in v for v in vals) and any("Factura" in v for v in vals):
-            header_row = r
-            break
-    if header_row is None:
-        raise ValueError(f"Could not find PARTIDAS header in {path.name}")
+    sh, header_row = _pick_partidas_sheet(wb)
 
     headers = {str(sh.cell_value(header_row, c)).strip(): c for c in range(sh.ncols)}
 
@@ -31,6 +72,11 @@ def parse_partidas(path: Union[str, Path], aggregate: bool = True) -> Shipment:
         for n in names:
             if n in headers:
                 return headers[n]
+        # case-insensitive fallback
+        lower = {k.lower(): v for k, v in headers.items()}
+        for n in names:
+            if n.lower() in lower:
+                return lower[n.lower()]
         return None
 
     c_partida = col("Partida")
@@ -46,8 +92,14 @@ def parse_partidas(path: Union[str, Path], aggregate: bool = True) -> Shipment:
     c_pais = col("País Origen", "Pais Origen")
     c_pn = col("P.N. Kg")
 
+    if c_parte is None or c_factura is None:
+        raise ValueError(
+            f"PARTIDAS sheet '{sh.name}' is missing Factura / No. Parte columns "
+            f"(found: {list(headers.keys())[:12]})"
+        )
+
     data_start = header_row + 1
-    if data_start < sh.nrows and str(sh.cell_value(data_start, c_parte or 5)) in {
+    if data_start < sh.nrows and str(sh.cell_value(data_start, c_parte)).strip() in {
         "No. Parte",
         "Partida",
     }:
@@ -55,11 +107,13 @@ def parse_partidas(path: Union[str, Path], aggregate: bool = True) -> Shipment:
 
     raw: list[dict] = []
     for r in range(data_start, sh.nrows):
-        part = clean_str(sh.cell_value(r, c_parte)) if c_parte is not None else None
+        part = clean_str(sh.cell_value(r, c_parte))
         if not part or part.lower().startswith("no. parte"):
             continue
+        if part.lower() in {"(blank)", "blank", "total"}:
+            continue
         factura = clean_str(sh.cell_value(r, c_factura)) if c_factura is not None else None
-        if factura and factura.lower() == "factura":
+        if not factura or factura.lower() == "factura":
             continue
         raw.append(
             {
@@ -79,7 +133,7 @@ def parse_partidas(path: Union[str, Path], aggregate: bool = True) -> Shipment:
         )
 
     lines: list[LineItem] = []
-    notes: list[str] = []
+    notes: list[str] = [f"PARTIDAS sheet: {sh.name}"]
 
     if aggregate:
         notes.append("Aggregated duplicate warehouse rows by (factura, part, price)")
@@ -122,6 +176,9 @@ def parse_partidas(path: Union[str, Path], aggregate: bool = True) -> Shipment:
                 peso_total_kgs=row["peso"],
             )
         )
+
+    if not lines:
+        raise ValueError(f"No line items parsed from PARTIDAS file {path.name}")
 
     return Shipment(
         source_format="partidas",
